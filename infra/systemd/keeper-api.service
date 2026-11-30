@@ -1,0 +1,18 @@
+# Without Docker. Expects the repo at /opt/automation-testing, a `keeper` user, Node 20+ at /usr/bin/node, Postgres,
+# and /etc/keeper.env (see README).
+[Unit]
+Description=Keeper skeleton api
+After=network.target postgresql.service
+
+[Service]
+User=keeper
+WorkingDirectory=/opt/automation-testing/apps/api
+EnvironmentFile=/etc/keeper.env
+# The web is the only way in.
+Environment=NODE_ENV=production PORT=3001 HOST=127.0.0.1
+ExecStart=/usr/bin/node --import tsx/esm src/server.ts
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

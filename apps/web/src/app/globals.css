@@ -1,0 +1,75 @@
+@import 'tailwindcss';
+
+/* The colours are keeper-app's tokens (docs/design-tokens.json there): ink is the control, red is only the signal. */
+@theme {
+  --color-paper: #f5f0eb;
+  --color-surface: #ffffff;
+  --color-ink: #2b2b2b;
+  --color-mute: #54524d;
+  --color-hair: #cecbc4;
+  --color-danger: #db3630;
+}
+@layer base {
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: Helvetica, Arial, sans-serif;
+    font-size: 14px;
+  }
+  h1 {
+    font-size: 26px;
+    font-family: Georgia, serif;
+    margin-bottom: 16px;
+    overflow-wrap: anywhere;
+  }
+  h2 {
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 8px;
+  }
+  a {
+    text-decoration: underline;
+  }
+  input,
+  textarea,
+  select {
+    width: 100%;
+    background: var(--color-surface);
+    border: 1px solid var(--color-hair);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  input[type='checkbox'] {
+    width: auto;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+@layer components {
+  .card {
+    background: var(--color-surface);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+    overflow-wrap: anywhere;
+  }
+  .btn {
+    display: inline-block;
+    background: var(--color-ink);
+    color: #fff;
+    border-radius: 12px;
+    padding: 10px 16px;
+    min-height: 44px;
+    text-decoration: none;
+  }
+  .btn.quiet {
+    background: transparent;
+    color: var(--color-ink);
+    border: 1px solid var(--color-hair);
+  }
+}

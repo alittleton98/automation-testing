@@ -1,0 +1,77 @@
+# The whole thing on one machine. Only the web page is published.
+#   bash scripts/up.sh      (reads .env at the repo root)
+name: keeper-skeleton
+
+x-api: &api
+  build:
+    context: ..
+    dockerfile: infra/docker/Dockerfile.api
+  image: keeper-skeleton-api
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: keeper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-keeper}
+      POSTGRES_DB: keeper
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # Over TCP: the temporary server that runs init.sql listens on the socket only.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U keeper -d identity']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  api:
+    <<: *api
+    environment:
+      DATABASE_URL: postgres://keeper:${POSTGRES_PASSWORD:-keeper}@postgres:5432/keeper
+      AUTH_DATABASE_URL: postgres://keeper:${POSTGRES_PASSWORD:-keeper}@postgres:5432/identity
+      APP_PASSWORD: ${APP_PASSWORD:-keeper}
+      INTERNAL_TICK_KEY: ${INTERNAL_TICK_KEY:-internal}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8080/health']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  scheduler:
+    <<: *api
+    command: ['node', '--import', 'tsx/esm', 'src/scheduler.ts']
+    environment:
+      API_URL: http://api:8080
+      INTERNAL_TICK_KEY: ${INTERNAL_TICK_KEY:-internal}
+      TZ: ${TZ:-America/Chicago}
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.web
+    image: keeper-skeleton-web
+    restart: unless-stopped
+    environment:
+      API_URL: http://api:8080
+    ports:
+      - '${BIND_ADDR:-0.0.0.0}:${WEB_PORT:-3000}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8080/api/health']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  pgdata:

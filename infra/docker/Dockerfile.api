@@ -1,0 +1,16 @@
+# The api and the scheduler. Build context is the repo root.
+FROM node:20-alpine
+WORKDIR /repo
+RUN npm i -g pnpm@9.12.0
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.base.json .npmrc ./
+COPY apps/api/package.json apps/api/
+COPY packages/core/package.json packages/core/
+COPY packages/specialty/package.json packages/specialty/
+RUN pnpm install --filter @outcome/api... --frozen-lockfile --prod
+COPY packages packages
+COPY apps/api apps/api
+ENV NODE_ENV=production PORT=8080
+WORKDIR /repo/apps/api
+USER node
+EXPOSE 8080
+CMD ["node", "--import", "tsx/esm", "src/server.ts"]
