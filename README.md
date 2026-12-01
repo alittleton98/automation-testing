@@ -240,3 +240,7 @@ Asked for: triage should go through the unassigned issues by itself, and the can
 An issue that gets assigned or closed is done, and the next one opens. Blank skips to the next one. After the last, the issues are read again and any still unassigned come round again, so skipping cannot be a way out. `delay-triaging-unassigned-issues` now stops triage from every prompt in the step. Work already sent stays sent. Ctrl+C stays on the same issue. `n` still creates an issue, and `r` is gone from this step because each round reads again.
 
 Checked: 60 walks against a fake GitHub, 16 of them new, and a read-only run against this repo, projects included. Still open: no triage by this version on the real GitHub.
+
+## 2026-12-01: The issue script reads the repo it is launched from
+
+Asked for: the repo should come from the working directory. `scripts/triage-issues.py` now uses the `origin` of the folder it is launched from, subfolders included, where it used to use the folder the file is in. One copy can serve any repo. `--repo owner/name` still overrides it. Outside a GitHub repo it stops and names the folder.

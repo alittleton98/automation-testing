@@ -3,7 +3,7 @@
 
     python scripts/triage-issues.py [--repo owner/name]
 
-Uses the account git is signed in to, and the repo this file is in. Needs only
+Uses the account git is signed in to, and the repo of the folder it is launched from. Needs only
 Python 3.9+ and git. Every edit goes to GitHub at once, and the script waits
 for the answer. Nothing is saved locally.
 
@@ -29,6 +29,7 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.github.com/graphql"
+LAUNCH_DIR = Path.cwd()  # the folder the script was launched from
 LEAVE_TRIAGE = "delay-triaging-unassigned-issues"
 EDITABLE_FIELDS = {"TEXT", "NUMBER", "DATE", "SINGLE_SELECT", "ITERATION"}
 
@@ -124,7 +125,7 @@ def git(*args, stdin=None):
             text=True,
             encoding="utf-8",
             env=env,
-            cwd=Path(__file__).resolve().parent,
+            cwd=LAUNCH_DIR,
         )
     except FileNotFoundError:
         sys.exit("git is not installed or not on PATH.")
@@ -142,7 +143,7 @@ def find_repo(given):
             url,
         )
     if not match:
-        sys.exit("No GitHub repo found. Pass --repo owner/name.")
+        sys.exit(f"No GitHub repo found in {LAUNCH_DIR}. Launch this from inside one, or pass --repo owner/name.")
     return match.group(1), match.group(2)
 
 
@@ -785,7 +786,7 @@ def connect(owner, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--repo", metavar="owner/name", help="default: the origin of the repo this file is in")
+    parser.add_argument("--repo", metavar="owner/name", help="default: the origin of the repo in the folder this is launched from")
     owner, name = find_repo(parser.parse_args().repo)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="replace")
