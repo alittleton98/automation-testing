@@ -108,6 +108,8 @@ else
   die "no support for ${PRETTY_NAME:-this distribution}"
 fi
 [ -d /run/systemd/system ] || die 'systemd is not running, and the services here need it'
+# While the machine is still starting, starting a service would wait for it, for ever if the boot is stuck.
+timeout 90 systemctl is-system-running --wait >/dev/null 2>&1 || [ $? != 124 ] || die 'the machine has not finished starting. systemctl list-jobs shows what it is waiting for.'
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
