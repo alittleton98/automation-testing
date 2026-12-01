@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Edit your GitHub issues, then triage the unassigned ones.
+"""Create issues if you like, edit your own, then triage the unassigned ones.
 
     python scripts/triage-issues.py [--repo owner/name]
 
@@ -64,6 +64,7 @@ def say(text=""):
 
 
 _eof_count = 0
+_leave_phrase = None  # set while triaging: entering it at any prompt stops triage
 
 
 def ask(prompt):
@@ -83,7 +84,16 @@ def ask(prompt):
         print()
         raise Back from None
     _eof_count = 0
+    if _leave_phrase and answer.strip() == _leave_phrase:
+        raise LeaveTriage
     return answer.strip()
+
+
+def pause(prompt="Press Enter to go on. "):
+    try:
+        ask(prompt)
+    except Back:
+        pass
 
 
 def pick(title, options, marks=None):
@@ -252,6 +262,8 @@ class Repo:
             if not error.kinds & {"INSUFFICIENT_SCOPES", "FORBIDDEN"}:
                 raise
             self.projects, self.projects_ok = {}, False
+        query = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }"
+        self.id = self.call(query, owner=self.owner, name=self.name)["repository"]["id"]
         self.labels = self.pages("labels", "", "id name")
         self.users = self.pages("assignableUsers", "", "id login")
         self.milestones = self.pages("milestones", ", states: OPEN", "id title")
@@ -297,6 +309,17 @@ class Repo:
         self.call(
             "mutation($input: %s) { %s(input: $input) { clientMutationId } }" % (input_type, mutation), input=fields
         )
+
+    def create(self, **fields):
+        """Returns the new issue's id, number and url."""
+        data = self.call(
+            "mutation($input: CreateIssueInput!) { createIssue(input: $input) { issue { id number url } } }",
+            input={"repositoryId": self.id, **fields},
+        )
+        return data["createIssue"]["issue"]
+
+    def users_me_first(self):
+        return sorted(self.users, key=lambda u: (u["login"] != self.me, u["login"].lower()))
 
     def mine(self, issue):
         return any(a["login"] == self.me for a in issue["assignees"]["nodes"])
@@ -425,8 +448,7 @@ def toggle(repo, issue, what, choices, key, add, remove, target, ids):
 
 
 def edit_assignees(repo, issue):
-    users = sorted(repo.users, key=lambda u: (u["login"] != repo.me, u["login"].lower()))
-    toggle(repo, issue, "assignees", users, "login",
+    toggle(repo, issue, "assignees", repo.users_me_first(), "login",
            "addAssigneesToAssignable", "removeAssigneesFromAssignable", "assignableId", "assigneeIds")
 
 
@@ -534,7 +556,7 @@ def properties(repo, issue):
     return rows
 
 
-def edit_issue(repo, issue_id, keep_open, leave_phrase=None):
+def edit_issue(repo, issue_id, keep_open, blank="to go back to the list", allow_new=False):
     """Menu for one issue, until the user goes back or keep_open says it left the list."""
     issue = repo.refresh(issue_id)
     if not keep_open(issue):
@@ -546,17 +568,21 @@ def edit_issue(repo, issue_id, keep_open, leave_phrase=None):
         say(f"\nProperties of #{issue['number']} {clean(issue['title'])}")
         for i, (label, value, _) in enumerate(rows, 1):
             say(f"  {i:>3}. {clean(label)}{': ' if value != '' else ''}{clean(value)}")
-        answer = ask("Number to edit (blank to go back to the list): ")
+        new = ", n for a new issue" if allow_new else ""
+        answer = ask(f"Number to edit{new} (blank {blank}): ")
         if not answer:
             return
-        if leave_phrase and answer == leave_phrase:
-            raise LeaveTriage
-        if not (answer.isdecimal() and 1 <= int(answer) <= len(rows)):
+        creating = allow_new and answer == "n"
+        if not creating and not (answer.isdecimal() and 1 <= int(answer) <= len(rows)):
             say(f"Enter a number from 1 to {len(rows)}.")
             continue
         try:
-            rows[int(answer) - 1][2](repo, issue)
-            say("Saved.")
+            if creating:
+                create_issue(repo)
+                say(f"\nBack to #{issue['number']}.")
+            else:
+                rows[int(answer) - 1][2](repo, issue)
+                say("Saved.")
         except Back:
             pass
         except (ApiError, OSError, UnicodeError) as error:
@@ -570,10 +596,75 @@ def edit_issue(repo, issue_id, keep_open, leave_phrase=None):
             return
 
 
+# --- Creating an issue ------------------------------------------------------
+
+
+def create_issue(repo):
+    """Asks for the basics, confirms, creates, then opens the new issue's menu."""
+    title = ask("\nTitle (blank to cancel): ")
+    if not title:
+        raise Back
+    body = ask("Description, one line (blank for none, you can write more after): ")
+    fields, kind = {"title": title, "body": body}, "none"
+    if repo.types:
+        i = pick("Type", ["(none)"] + [t["name"] for t in repo.types])
+        if i:
+            fields["issueTypeId"], kind = repo.types[i - 1]["id"], repo.types[i - 1]["name"]
+    users = repo.users_me_first()
+    i = pick("Assign to", ["(nobody)"] + [u["login"] for u in users])
+    if i:
+        fields["assigneeIds"] = [users[i - 1]["id"]]
+    say(f"\nTitle: {clean(title)}\nDescription: {clean(body) or 'none'}\nType: {clean(kind)}\n"
+        f"Assigned to: {users[i - 1]['login'] if i else 'nobody'}")
+    if ask(f"Create it in {repo.owner}/{repo.name}? (y, anything else cancels): ").lower() != "y":
+        raise Back
+    try:
+        issue = repo.create(**fields)
+    except ApiError as error:
+        if error.kinds:  # GitHub answered, and refused
+            raise
+        raise ApiError(f"{error}. It may have been created: look before trying again.") from None
+    except KeyboardInterrupt:
+        raise ApiError("Interrupted. It may have been created: look before trying again.") from None
+    say(f"Created #{issue['number']}: {issue['url']}")
+    try:
+        new = repo.refresh(issue["id"])
+    except ApiError as error:
+        say(f"It was created, but could not be read back: {error}")
+        return
+    if i and users[i - 1]["id"] not in {a["id"] for a in new["assignees"]["nodes"]}:
+        say("GitHub did not assign it. Check your access.")
+    if "issueTypeId" in fields and not new["issueType"]:
+        say("GitHub did not set the type. Check your access.")
+    edit_issue(repo, issue["id"], lambda _: True, "when finished")
+
+
+def offer_create(repo):
+    """Optional, and reachable even when both lists are empty."""
+    while True:
+        try:
+            answer = ask("\nCreate a new issue? (y, or blank to go on): ").lower()
+        except Back:
+            answer = ""
+        if answer in ("", "n", "no"):
+            return
+        if answer not in ("y", "yes"):
+            say("Enter y, or leave it blank.")
+            continue
+        try:
+            create_issue(repo)
+        except Back:
+            say("Cancelled.")
+        except ApiError as error:
+            say(f"Not done: {error}")
+        except KeyboardInterrupt:
+            say("\nInterrupted.")
+
+
 # --- The two steps ----------------------------------------------------------
 
 
-def list_step(repo, title, test, instructions, handle_word, leave_phrase=None, stop_when_empty=False):
+def list_step(repo, title, test, instructions, handle_word, stop_when_empty=False):
     while True:
         try:
             issues = repo.select(test())
@@ -586,7 +677,9 @@ def list_step(repo, title, test, instructions, handle_word, leave_phrase=None, s
             say(instructions)
             answer = ask("> ")
             if answer.isdecimal() and 1 <= int(answer) <= len(issues):
-                edit_issue(repo, issues[int(answer) - 1]["id"], test(), leave_phrase)
+                edit_issue(repo, issues[int(answer) - 1]["id"], test())
+            elif answer == "n":
+                create_issue(repo)
             elif answer == "r":
                 repo.load()
             elif handle_word(answer):
@@ -595,8 +688,6 @@ def list_step(repo, title, test, instructions, handle_word, leave_phrase=None, s
                 say("That is not one of the choices.")
         except Back:
             pass
-        except LeaveTriage:
-            return
         except ApiError as error:
             say(f"Not done: {error}")
         except KeyboardInterrupt:
@@ -618,7 +709,7 @@ def edit_step(repo):
 
     list_step(
         repo, "Step 1 of 2. Issues assigned to you", test,
-        "Number to edit an issue, c to show or hide closed ones, r to refresh, done to go on to triage.",
+        "Number to edit an issue, n for a new one, c to show or hide closed ones, r to refresh, done to go on to triage.",
         lambda answer: word(answer),
         stop_when_empty=True,
     )
@@ -626,16 +717,55 @@ def edit_step(repo):
         say("\nNo open issues assigned to you. Going on to triage.")
 
 
+def unassigned(issue):
+    return issue["state"] == "OPEN" and not issue["assignees"]["nodes"]
+
+
+def triage_round(repo):
+    """Opens every unassigned issue once, in turn."""
+    seen = set()
+    while True:
+        waiting = [i for i in repo.select(unassigned) if i["id"] not in seen]
+        if not waiting:
+            return
+        issue_id = waiting[0]["id"]
+        say(f"\n--- Triage: {len(waiting)} to go in this round ---")
+        say(f"To stop, enter: {LEAVE_TRIAGE}")
+        try:
+            edit_issue(repo, issue_id, unassigned, "for the next issue", allow_new=True)
+            seen.add(issue_id)
+        except Back:
+            say("Still triaging.")
+        except ApiError as error:
+            say(f"Not done: {error}")
+            seen.add(issue_id)
+            pause()
+        except KeyboardInterrupt:
+            say("\nInterrupted. Still triaging.")
+
+
 def triage_step(repo):
-    list_step(
-        repo, "Step 2 of 2. Open unassigned issues to triage",
-        lambda: lambda i: i["state"] == "OPEN" and not i["assignees"]["nodes"],
-        "Number to triage an issue, r to refresh. An issue leaves the list when it is assigned or closed.\n"
-        f"To leave before the list is empty, enter: {LEAVE_TRIAGE}",
-        lambda answer: answer == LEAVE_TRIAGE,
-        leave_phrase=LEAVE_TRIAGE, stop_when_empty=True,
-    )
-    left = len(repo.select(lambda i: i["state"] == "OPEN" and not i["assignees"]["nodes"]))
+    """Goes round the unassigned issues until none are left or the phrase is entered."""
+    global _leave_phrase
+    say(f"\nStep 2 of 2. Open unassigned issues to triage: {len(repo.select(unassigned))}")
+    _leave_phrase = LEAVE_TRIAGE
+    try:
+        while repo.select(unassigned):
+            triage_round(repo)
+            if repo.select(unassigned):
+                say("\nThat was the last one. Going round again for those still unassigned.")
+                try:
+                    repo.load_issues()
+                except ApiError as error:
+                    say(f"Could not refresh: {error}")
+                    pause()
+                except KeyboardInterrupt:
+                    say("\nInterrupted. Still triaging.")
+    except LeaveTriage:
+        pass
+    finally:
+        _leave_phrase = None
+    left = len(repo.select(unassigned))
     say(f"\n{left} unassigned issues left for later." if left else "\nNo unassigned issues left.")
 
 
@@ -668,6 +798,7 @@ def main():
     except KeyboardInterrupt:
         sys.exit("\nStopped. Nothing was changed.")
     report(repo)
+    offer_create(repo)
     edit_step(repo)
     # Other people may have assigned or opened some since the start.
     while True:

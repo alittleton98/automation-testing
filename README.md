@@ -224,3 +224,19 @@ Run `python scripts/triage-issues.py` in a terminal. It needs Python 3.9 or late
 ## 2026-12-01: Issue triage goes on by itself when nothing is assigned
 
 Step 1 of `scripts/triage-issues.py` now goes on to triage when its list is empty, at the start or after an edit empties it. It used to wait for `done`. The change was asked for, because there is nothing to edit on an empty list. Closed issues do not hold the step open unless they are being shown. Checked against the fake GitHub; still not run with a real edit.
+
+## 2026-12-01: The issue script can create issues
+
+Asked for: a way to create a task or issue if wanted. `scripts/triage-issues.py` now offers it once after the counts, and as `n` in both lists. The prompt after the counts is there because both lists can be empty, and then neither step stops to ask anything.
+
+It asks for a title, a one-line description, a type (such as Task, where the repo has types) and an assignee, then for a `y` before sending. The new issue's menu opens next, for labels, projects and the rest. A failed send is never repeated by itself, since the issue may have been made.
+
+Checked: 14 walks for this and the 30 before it, against a fake GitHub, and the create call's fields against GitHub's schema. Still open: the script's create has not been run on the real GitHub.
+
+## 2026-12-01: Triage goes through the issues by itself
+
+Asked for: triage should go through the unassigned issues by itself, and the cancel phrase should stop it. Step 2 of `scripts/triage-issues.py` now opens each open unassigned issue in turn, where it used to show a list to pick from.
+
+An issue that gets assigned or closed is done, and the next one opens. Blank skips to the next one. After the last, the issues are read again and any still unassigned come round again, so skipping cannot be a way out. `delay-triaging-unassigned-issues` now stops triage from every prompt in the step. Work already sent stays sent. Ctrl+C stays on the same issue. `n` still creates an issue, and `r` is gone from this step because each round reads again.
+
+Checked: 60 walks against a fake GitHub, 16 of them new, and a read-only run against this repo, projects included. Still open: no triage by this version on the real GitHub.
